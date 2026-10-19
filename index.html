@@ -128,7 +128,7 @@ async function yes() {
 }
 $('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem('bwm_lang', lang); render(); };
 (async () => { render(); try { info = await rpc('backup_info', { p_code: COURSE_CODE }); } catch (e) { info = undefined; } render();
-  setInterval(async () => { if (info && !info.live) { try { info = await rpc('backup_info', { p_code: COURSE_CODE }); render(); } catch {} } }, 60000); })();   // before 8 PM: check once a minute so the button turns on by itself
+  setInterval(async () => { if (info && !info.live) { try { const n = await rpc('backup_info', { p_code: COURSE_CODE }); const flip = !!n?.live !== !!info.live; info = n; if (flip) render(); } catch {} } }, 60000); })();   // only redraw when it turns live, so a half-typed number is not wiped   // before 8 PM: check once a minute so the button turns on by itself
 </script>
 </body>
 </html>
