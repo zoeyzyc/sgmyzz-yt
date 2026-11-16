@@ -32,10 +32,13 @@
   .sheet b { font-size: 19px; }
   .two { display: flex; gap: 10px; margin-top: 16px; } .two button { flex: 1; height: 52px; font-size: 18px; font-weight: 700; border-radius: 12px; background: #fff; color: var(--deep); border: 1.5px solid var(--deep); }
   .hidden { display: none; }
+  .pick { display: block; width: 100%; text-align: left; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: #fff; border: 1.5px solid var(--deep); font: inherit; font-size: 17px; color: var(--deep); font-weight: 700; }
+  .pick span { display: block; font-weight: 400; font-size: 16px; color: var(--ink2); margin-top: 2px; }
+  .notme { display: block; width: 100%; margin-top: 12px; height: 48px; border-radius: 12px; background: #fff; border: 0; font: inherit; font-size: 17px; color: var(--ink2); }
 </style>
 </head>
 <body>
-<header><div class="t"><span>万福吉祥</span><button id="lang" type="button">EN</button></div><div class="n" id="sub">掌中解脱 · 临时进课堂</div></header>
+<header><div class="t"><span>万福吉祥</span><button id="lang" type="button">EN</button></div><div class="n" id="sub">临时进课堂</div></header>
 <main>
   <div class="card" id="box"><div class="small" data-t="loading">载入中…</div></div>
 </main>
@@ -45,11 +48,12 @@
 const SUPABASE_URL = 'https://bwwbgxngnxcwowyxkumh.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_uHBSfGbk1MKC9ko24OifEQ_o4iRRHA2';
 const PORTAL = 'bwm.sg/sgmyzz';
-const COURSE_CODE = new URLSearchParams(location.search).get('c') || null;   // optional ?c=CODE; default = newest course
+// build 187: no course is chosen here — after the phone number, the server finds that person's own lesson(s) on now (SQL 192)
 const COUNTRIES = [['65', '新加坡', 'Singapore', 8], ['60', '马来西亚', 'Malaysia', 0], ['673', '汶莱', 'Brunei', 7], ['62', '印尼', 'Indonesia', 0], ['66', '泰国', 'Thailand', 9], ['other', '其他', 'Other', 0]];
-let lang = localStorage.getItem('bwm_lang') || 'zh', info = null, phone = '', found = null;
+let lang = localStorage.getItem('bwm_lang') || 'zh', phone = '', found = null;
 const T = {
-  sub: ['掌中解脱 · 临时进课堂', 'Liberation in the Palm · backup entry'], loading: ['载入中…', 'Loading…'],
+  sub: ['临时进课堂', 'Backup entry'], loading: ['载入中…', 'Loading…'], head: ['用手机号码进入您现在的课', 'Join your class with your phone number'],
+  nowc: ['📖 {c} · 今天 {t}', '📖 {c} · today {t}'], pick: ['您现在有 {n} 堂课，要进哪一堂？', 'You have {n} classes on now — which one?'], today: ['今天 {a} – {b}', 'Today {a} – {b}'], notme: ['不是我', 'Not me'], noyt_s: ['没有 YouTube', 'no YouTube'], nolive: ['{n}，您现在没有正在进行的课。', '{n}, you have no class on right now.'], nextc: ['下一堂：{c}<br>{d} {t}（{o} 开放）', 'Next: {c}<br>{d} {t} (opens {o})'],
   tonight: ['今晚 {t} 上课', 'Class tonight at {t}'], next: ['下一堂：{d} {t}', 'Next class: {d} {t}'], none: ['目前没有即将开始的课。', 'No upcoming class right now.'],
   opens: ['{t} 开放', 'Opens at {t}'], phone: ['报名用的手机号码', 'Phone number used at registration'], cont: ['继续', 'Continue'],
   note: ['网站打不开时用。这里只有 YouTube 直播。', 'For when the portal won’t open. YouTube live only.'],
@@ -67,7 +71,8 @@ const $ = id => document.getElementById(id);
 const TZ = 'Asia/Singapore';
 const sg = d => new Date(new Date(d).toLocaleString('en-US', { timeZone: TZ }));
 const timeOnly = d => { const x = sg(d), h = x.getHours(); return `${h % 12 || 12}:${String(x.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
-const dmy = d => { const x = sg(d); return `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}/${x.getFullYear()}`; };
+const dmy = d => { const x = sg(d); return `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}/${x.getFullYear()} ` + (lang === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][x.getDay()] : '星期' + '日一二三四五六'[x.getDay()]); };
+const cName = d => { const n = (lang === 'en' ? (d.course_en || d.course_zh) : (d.course_zh || d.course_en)) || '', sr = (lang === 'en' ? (d.series_en || d.series) : d.series) || ''; return sr && !n.startsWith(sr) ? `${sr} · ${n}` : n; };   // 掌中解脱 · 菩提心教授
 async function rpc(name, args) {
   const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY }, body: JSON.stringify(args || {}) });
   if (!r.ok) { let m = ''; try { m = (await r.json()).message || ''; } catch {} const e = new Error(m || ('HTTP ' + r.status)); e.status = r.status; throw e; }
@@ -77,16 +82,12 @@ function nameOf(d) { return (lang === 'en' ? (d.name_en || d.name_zh) : (d.name_
 function render() {
   $('sub').textContent = t('sub'); $('lang').textContent = lang === 'zh' ? 'EN' : '中'; document.documentElement.lang = lang;
   const box = $('box');
-  if (info === undefined) { box.innerHTML = `<div class="bad">${t('offline')}</div>`; return; }
-  if (!info) { box.innerHTML = `<div class="small">${t('loading')}</div>`; return; }
-  if (!info.found || !info.session_id) { box.innerHTML = `<h1>${t('none')}</h1>`; return; }
-  const live = info.live, head = live ? t('tonight', { t: timeOnly(info.starts_at) }) : t('next', { d: dmy(info.starts_at), t: timeOnly(info.starts_at) });
   const ccOpts = COUNTRIES.map(c => `<option value="${c[0]}" ${c[0] === (window._cc || '65') ? 'selected' : ''}>${lang === 'en' ? c[2] : c[1]} ${c[0] === 'other' ? '' : '+' + c[0]}</option>`).join('');
-  box.innerHTML = `<h1>${esc(head)}</h1>
+  box.innerHTML = `<h1>${esc(t('head'))}</h1>
     <label>${t('phone')}</label>
     <div class="row"><select id="cc" onchange="window._cc=this.value;$('cc-other').classList.toggle('hidden', this.value !== 'other')">${ccOpts}</select><input id="num" type="tel" inputmode="numeric" autocomplete="tel" value="${esc(window._num || '')}" oninput="window._num=this.value"></div>
     <input id="cc-other" class="${(window._cc || '65') === 'other' ? '' : 'hidden'}" type="tel" inputmode="numeric" placeholder="${lang === 'en' ? 'Country code' : '国家代码'}" style="margin-top:8px">
-    <button class="primary" id="go" ${live ? '' : 'disabled'} onclick="go()">${live ? t('cont') : t('opens', { t: timeOnly(info.opens_at) })}</button>
+    <button class="primary" id="go" onclick="go()">${t('cont')}</button>
     <div id="msg"></div>
     <p class="small" style="margin:12px 0 0">${t('note')}</p>`;
 }
@@ -103,32 +104,43 @@ async function go() {
   phone = r.phone; $('go').disabled = true;
   try {
     found = await rpc('nopass_state', { p_phone: phone });
+    const L = Array.isArray(found.lessons) ? found.lessons : [];
     if (!found.found) $('msg').innerHTML = `<div class="bad">${t('notfound')}</div>`;
-    else if (!found.live) $('msg').innerHTML = `<div class="bad">${t('notlive')}</div>`;
-    else if (!found.has_youtube) $('msg').innerHTML = `<div class="bad">${t('noyt')}</div>`;
-    else confirmSheet();
+    else if (!found.live || !L.length) $('msg').innerHTML = `<div class="warn" style="font-size:17px">${esc(t('nolive', { n: nameOf(found) }))}${found.next ? `<div style="margin-top:6px">${t('nextc', { c: esc(cName(found.next)), d: dmy(found.next.starts_at), t: timeOnly(found.next.starts_at), o: timeOnly(found.next.opens_at) })}</div>` : ''}</div>`;
+    else if (L.length === 1 && !L[0].has_youtube) $('msg').innerHTML = `<div class="bad">${t('noyt')}</div>`;
+    else confirmSheet(L);
   } catch (e) { $('msg').innerHTML = `<div class="bad">${t('offline')}</div>`; }
   $('go').disabled = false;
 }
-function confirmSheet() {
-  $('sheet').innerHTML = `<b>${esc(t('confirm', { n: nameOf(found) }))}</b><div class="small" style="margin-top:4px">${esc(phone.slice(0, 3))} •••• ${esc(phone.slice(-4))}</div>
-    <div class="two"><button type="button" onclick="yes()">${t('yes')}</button><button type="button" onclick="$('dim').classList.remove('on');$('num').focus()">${t('no')}</button></div>`;
+// one lesson on → 是 / 不是 ; two or more at once → one big button per lesson (build 187)
+function confirmSheet(L) {
+  const who = `<b>${esc(t('confirm', { n: nameOf(found) }))}</b><div class="small" style="margin-top:4px">${esc(phone.slice(0, 3))} •••• ${esc(phone.slice(-4))}</div>`;
+  const close = `$('dim').classList.remove('on');$('num').focus()`;
+  if (L.length === 1) {
+    $('sheet').innerHTML = `${who}<div style="margin-top:10px;font-size:17px;color:var(--ink)">${esc(t('nowc', { c: cName(L[0]), t: timeOnly(L[0].starts_at) }))}</div>
+      <div class="two"><button type="button" onclick="yes('${L[0].session_id}')">${t('yes')}</button><button type="button" onclick="${close}">${t('no')}</button></div>`;
+  } else {
+    $('sheet').innerHTML = `${who}<div style="margin-top:12px;font-size:17px;color:var(--ink)">${esc(t('pick', { n: L.length }))}</div>
+      ${L.map(l => `<button type="button" class="pick" onclick="yes('${l.session_id}')">📖 ${esc(cName(l))}<span>${esc(t('today', { a: timeOnly(l.starts_at), b: timeOnly(l.ends_at) }))}${l.has_youtube ? '' : ' · ' + esc(t('noyt_s'))}</span></button>`).join('')}
+      <button type="button" class="notme" onclick="${close}">${t('notme')}</button>`;
+  }
   $('dim').classList.add('on');
 }
-async function yes() {
+async function yes(sid) {
+  const l = (found.lessons || []).find(x => x.session_id === sid);
+  if (l && !l.has_youtube) { $('dim').classList.remove('on'); $('msg').innerHTML = `<div class="bad">${t('noyt')}</div>`; return; }
   $('dim').classList.remove('on');
   let win = null; try { win = window.open('', '_blank'); } catch {}   // opened inside the tap, so phones allow it
   try {
-    const d = await rpc('nopass_checkin', { p_phone: phone, p_via: 'backup' });
+    const d = await rpc('nopass_checkin', { p_phone: phone, p_via: 'backup', p_session: sid });
     if (win) { try { win.location.href = d.youtube; } catch {} } else { try { window.open(d.youtube, '_blank', 'noopener'); } catch {} }
-    $('box').innerHTML = `<h1>${esc(t('hi', { n: nameOf(d) }))}</h1><div class="ok">${esc(t('done', { t: timeOnly(d.checked_in_at) }))}</div>
+    $('box').innerHTML = `<h1>${esc(t('hi', { n: nameOf(d) }))}</h1><div style="font-size:17px;color:var(--ink2)">${esc(t('nowc', { c: cName(d), t: timeOnly(d.starts_at) }))}</div><div class="ok">${esc(t('done', { t: timeOnly(d.checked_in_at) }))}</div>
       <a class="yt" href="${esc(d.youtube)}" target="_blank" rel="noopener">${t('yt')}</a>
       <div class="warn">${esc(t('warn', { p: PORTAL }))}</div>`;
   } catch (e) { try { win && win.close(); } catch {} $('msg').innerHTML = `<div class="bad">${t(/no youtube/.test(e.message) ? 'noyt' : /no class/.test(e.message) ? 'notlive' : 'offline')}</div>`; }
 }
 $('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem('bwm_lang', lang); render(); };
-(async () => { render(); try { info = await rpc('backup_info', { p_code: COURSE_CODE }); } catch (e) { info = undefined; } render();
-  setInterval(async () => { if (info && !info.live) { try { const n = await rpc('backup_info', { p_code: COURSE_CODE }); const flip = !!n?.live !== !!info.live; info = n; if (flip) render(); } catch {} } }, 60000); })();   // only redraw when it turns live, so a half-typed number is not wiped   // before 8 PM: check once a minute so the button turns on by itself
+render();   // no course guess and no polling: the page asks who you are, then the server finds your own lesson
 </script>
 </body>
 </html>
