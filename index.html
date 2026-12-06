@@ -28,12 +28,17 @@
   .small { font-size: 16px; color: var(--ink2); }
   .dim { position: fixed; inset: 0; background: rgba(20,30,40,.45); display: none; align-items: flex-end; z-index: 5; }
   .dim.on { display: flex; }
-  .sheet { background: #fff; width: 100%; border-radius: 18px 18px 0 0; padding: 20px 16px 28px; max-width: 480px; margin: 0 auto; }
+  .sheet { background: #fff; width: 100%; border-radius: 18px 18px 0 0; padding: 20px 16px 28px; max-width: 480px; margin: 0 auto; max-height: 88vh; overflow-y: auto; }
+  .sheet .xcard { border: 0; padding: 0; margin-top: 0; } .sheet .xcard + .xcard { border-top: 1px solid var(--line); padding-top: 16px; margin-top: 16px; }
   .sheet b { font-size: 19px; }
   .two { display: flex; gap: 10px; margin-top: 16px; } .two button { flex: 1; height: 52px; font-size: 18px; font-weight: 700; border-radius: 12px; background: #fff; color: var(--deep); border: 1.5px solid var(--deep); }
   .hidden { display: none; }
   .pick { display: block; width: 100%; text-align: left; margin-top: 10px; padding: 12px 14px; border-radius: 12px; background: #fff; border: 1.5px solid var(--deep); font: inherit; font-size: 17px; color: var(--deep); font-weight: 700; }
   .pick span { display: block; font-weight: 400; font-size: 16px; color: var(--ink2); margin-top: 2px; }
+  .opt { display: flex; gap: 12px; align-items: center; width: 100%; text-align: left; margin-top: 8px; padding: 12px 14px; border-radius: 12px; background: #fff; border: 1.5px solid var(--line); font: inherit; font-size: 17px; color: var(--ink); }
+  .opt.on { border-color: var(--deep); background: #F0F6FC; }
+  .opt i { flex: 0 0 22px; height: 22px; border-radius: 50%; border: 2px solid #9FB4C8; } .opt.on i { border: 7px solid var(--deep); }
+  .xcard { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-top: 12px; }
   .notme { display: block; width: 100%; margin-top: 12px; height: 48px; border-radius: 12px; background: #fff; border: 0; font: inherit; font-size: 17px; color: var(--ink2); }
 </style>
 </head>
@@ -63,6 +68,11 @@ const T = {
   offline: ['暂时无法连线。请看 WhatsApp 群里的直播链接。', 'Can’t connect right now. Please use the live link in the WhatsApp group.'],
   hi: ['{n}，您好 🙏', 'Hello, {n} 🙏'], done: ['✓ 已点名 · {t}', '✓ Checked in · {t}'], yt: ['▶ YouTube 直播', '▶ YouTube live'],
   warn: ['您这次没有输入密码。网站恢复后，请照常用密码登入 {p}。', 'You joined without your password. Once the portal is back, log in as usual at {p}.'],
+  sv_submit: ['提交', 'Submit'], sv_done: ['已提交，感恩🙏', 'Submitted, thank you 🙏'], sv_err: ['提交不成功，请再按一次。', 'Couldn’t submit — please tap again.'],
+  why_q: ['下次请用 {p} 上课（用密码登入）。<br>为什么今天用备用页？', 'Next time please join at {p} (log in with your password).<br>Why did you use the backup page today?'],
+  why_forgot: ['忘记密码', 'Forgot my password'], why_slow: ['主页打不开 / 很慢', 'The portal wouldn’t open / was slow'], why_habit: ['习惯用这个链接', 'I’m used to this link'], why_unaware: ['不知道有主页', 'Didn’t know about the portal'], why_other: ['其他', 'Other'],
+  x_close: ['关闭', 'Close'], x_later: ['稍后再答', 'Later'],
+  why_thx: ['感恩，已记下 🙏', 'Thank you, noted 🙏'], why_forgot_tip: ['忘记密码：请 WhatsApp 护持团队帮您重设。', 'Forgot your password? WhatsApp the support team to reset it.'],
   e_phone: ['请输入手机号码。', 'Please enter your phone number.'], e_len: ['号码位数不对，请再看看。', 'That doesn’t look like a full number — please check.'],
 };
 const t = (k, v = {}) => (T[k] ? T[k][lang === 'en' ? 1 : 0] : k).replace(/\{(\w+)\}/g, (m, x) => v[x] ?? m);
@@ -136,8 +146,47 @@ async function yes(sid) {
     if (win) { try { win.location.href = d.youtube; } catch {} } else { try { window.open(d.youtube, '_blank', 'noopener'); } catch {} }
     $('box').innerHTML = `<h1>${esc(t('hi', { n: nameOf(d) }))}</h1><div style="font-size:17px;color:var(--ink2)">${esc(t('nowc', { c: cName(d), t: timeOnly(d.starts_at) }))}</div><div class="ok">${esc(t('done', { t: timeOnly(d.checked_in_at) }))}</div>
       <a class="yt" href="${esc(d.youtube)}" target="_blank" rel="noopener">${t('yt')}</a>
-      <div class="warn">${esc(t('warn', { p: PORTAL }))}</div>`;
+      <div class="warn">${esc(t('warn', { p: PORTAL }))}</div><div id="extra"></div>`;
+    loadExtra(sid);   // build 263: optional — tonight's question + why the backup page; never in the way of YouTube
   } catch (e) { try { win && win.close(); } catch {} $('msg').innerHTML = `<div class="bad">${t(/no youtube/.test(e.message) ? 'noyt' : /no class/.test(e.message) ? 'notlive' : 'offline')}</div>`; }
+}
+// ── build 263 (SQL 263): after check-in only. One small request; anything wrong → nothing shows ──
+let X = { sid: null, d: null, pick: {}, sent: {}, why: null, pop: false };
+async function loadExtra(sid) {
+  X = { sid, d: null, pick: {}, sent: {}, why: null, pop: false };
+  try { const d = await rpc('backup_extra', { p_phone: phone, p_session: sid }); if (!d || !d.ok) return; X.d = d; X.why = d.why || null;
+    X.pop = (d.surveys || []).some(s => Array.isArray(s.questions) && s.questions.length === 1) || !X.why;   // a pop-up when there's something to answer; the same cards stay on the page too
+    drawExtra(); } catch {}
+}
+const L2 = (o, k) => (lang === 'en' && o[k + '_en']) ? o[k + '_en'] : (o[k + '_zh'] || '');
+const Q2 = o => (lang === 'en' && o.en) ? o.en : (o.zh || '');
+function drawExtra() {
+  const el = $('extra'); if (!el || !X.d) return;
+  const svs = (X.d.surveys || []).filter(s => Array.isArray(s.questions) && s.questions.length === 1);
+  const sv = svs.map(s => { const q = s.questions[0], p = X.pick[s.id], done = X.sent[s.id] === true;
+    return `<div class="xcard"><b style="font-size:18px">📋 ${esc(L2(s, 'title'))}</b>${L2(s, 'intro') ? `<div class="small" style="margin-top:6px;white-space:pre-line">${esc(L2(s, 'intro'))}</div>` : ''}
+      ${done ? `<div class="ok">${t('sv_done')}</div>` : `<div style="font-weight:700;margin-top:12px">${esc(Q2(q))}</div>
+      ${(q.options || []).map((o, k) => `<button type="button" class="opt${p === k ? ' on' : ''}" onclick="X.pick['${s.id}']=${k};drawExtra()"><i></i>${esc(Q2(o))}</button>`).join('')}
+      <button class="primary${p == null ? ' grey' : ''}" ${p == null ? 'disabled' : ''} onclick="svSend('${s.id}')">${t('sv_submit')}</button>${X.sent[s.id] === 'err' ? `<div class="bad">${t('sv_err')}</div>` : ''}`}</div>`; }).join('');
+  const R = ['forgot', 'slow', 'habit', 'unaware', 'other'];
+  const why = `<div class="xcard"><div style="font-weight:700">${t('why_q', { p: PORTAL })}</div>
+    ${X.why ? `<div class="ok">${t('why_thx')}</div>${X.why === 'forgot' ? `<div class="warn">${t('why_forgot_tip')}</div>` : ''}`
+      : R.map(r => `<button type="button" class="opt" onclick="whySend('${r}')"><i></i>${t('why_' + r)}</button>`).join('')}</div>`;
+  el.innerHTML = sv + why;
+  if (X.pop) {   // the pop-up: the same cards, plus 稍后再答 / 关闭 — YouTube is already open in its own tab, and the button stays on the page behind
+    const left = svs.some(s => X.sent[s.id] !== true) || !X.why;
+    $('sheet').innerHTML = sv + why + `<button type="button" class="notme" onclick="X.pop=false;$('dim').classList.remove('on')">${t(left ? 'x_later' : 'x_close')}</button>`;
+    $('dim').classList.add('on');
+  }
+}
+async function svSend(id) {
+  const k = X.pick[id]; if (k == null) return;
+  try { await rpc('backup_survey_submit', { p_phone: phone, p_session: X.sid, p_survey: id, p_answers: [k] }); X.sent[id] = true; } catch { X.sent[id] = 'err'; }
+  drawExtra();
+}
+async function whySend(r) {
+  X.why = r; drawExtra();
+  try { await rpc('backup_why', { p_phone: phone, p_session: X.sid, p_reason: r }); } catch { X.why = null; drawExtra(); }
 }
 $('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem('bwm_lang', lang); render(); };
 render();   // no course guess and no polling: the page asks who you are, then the server finds your own lesson
