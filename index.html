@@ -90,6 +90,7 @@ const dmy = d => { const x = sg(d); return `${String(x.getDate()).padStart(2, '0
 const cName = d => { const n = (lang === 'en' ? (d.course_en || d.course_zh) : (d.course_zh || d.course_en)) || '', sr = (lang === 'en' ? (d.series_en || d.series) : d.series) || ''; return sr && !n.startsWith(sr) ? `${sr} · ${n}` : n; };   // 掌中解脱 · 菩提心教授
 // e.down = the portal didn't answer (no network reply, 10 s without an answer, or a server error) — as opposed to a real answer like "not found"
 async function rpc(name, args, ms = 10000) {
+  if (TEST) return testRpc(name);
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms);
   const down = () => { const e = new Error('down'); e.down = true; return e; };
   let r, body;
@@ -182,7 +183,20 @@ function showDone(d, sid) {
 const BK = { csv: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSK1KNQDtnUoQUT3QYKFh2pJUwnaugtt6PltEcZpMo0bYoK3AyKXqEl9gQ6IJ-mrl42GZ0RWY6idW0r/pub?gid=401520858&single=true&output=csv',
   form: 'https://docs.google.com/forms/d/e/1FAIpQLScoKmzuWk0p7k-AXaSJl3nuSXbZqEqa7PovX3gZr73SVAoMjA/formResponse',
   f: { phone: 'entry.1125353425', session: 'entry.1789921504', at: 'entry.1804886351', ref: 'entry.1786740847', cancel: 'entry.2132160480' } };
-const BKQ = 'bwm_bk_q';
+// ── test link (bwm.sg/sgmyzz-yt?test=busy): pretends the portal is jammed, with a made-up lesson, so the busy path can be
+// tried on real phones at any time. The portal is never asked; records go to the Form with session 'TEST', which the
+// portal refuses (「找不到课节」), so they never become 点名. Students using the normal link are not affected.
+const TEST = /[?&]test=busy\b/.test(location.search);
+let TEST_OK = false;
+async function testRpc(name) {
+  await new Promise(r => setTimeout(r, TEST_OK ? 500 : 4000));
+  if (TEST_OK && name === 'nopass_checkin') { const it = BKCUR || {};
+    return { ok: true, name_zh: '测试学员', name_en: 'Test student', checked_in_at: new Date().toISOString(), youtube: it.youtube, starts_at: it.starts_at,
+             ends_at: it.ends_at, course_zh: it.course_zh, course_en: it.course_en, series: it.series, series_en: it.series_en }; }
+  const e = new Error('down'); e.down = true; throw e;
+}
+if (TEST) document.querySelector('header').insertAdjacentHTML('afterend', '<div class="warn" style="margin:0;border-radius:0;border-width:0 0 1px;text-align:center;font-weight:600">🧪 测试模式 · 假装网站很忙 · 不会点名<br>Test mode · portal pretends to be busy · no check-in</div>');
+const BKQ = TEST ? 'bwm_bk_q_test' : 'bwm_bk_q';
 let BKCUR = null;
 const bkQ = () => { try { return JSON.parse(localStorage.getItem(BKQ) || '[]'); } catch { return []; } };
 const bkSave = q => { try { localStorage.setItem(BKQ, JSON.stringify(q.filter(x => Date.now() - Date.parse(x.ends_at) < 864e5))); } catch {} };
@@ -198,6 +212,9 @@ function csvRows(s) {
   return out;
 }
 async function bkLessons() {
+  if (TEST) { const s = Date.now() - 15 * 60000, iso = x => new Date(x).toISOString();
+    return [{ session: 'TEST', starts_at: iso(s), opens_at: iso(s - 40 * 60000), ends_at: iso(s + 80 * 60000), course_zh: '测试课', course_en: 'Test class',
+              series: '掌中解脱', series_en: 'Liberation', youtube: 'https://www.youtube.com/' }]; }
   const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 10000);
   try {
     const r = await fetch(BK.csv, { signal: ac.signal, cache: 'no-store' }); if (!r.ok) return [];
@@ -264,8 +281,8 @@ async function bkRetry() {
   if (!BKCUR || BKCUR.ref !== it.ref) { phone = it.phone; bkDraw(it); }
   await bkResend(it.ref);   // coming back = one more copy to the Form (max 4 in all)
   Object.assign(it, bkQ().find(x => x.ref === it.ref) || {});
-  if (it.tries >= 3 || now < Date.parse(it.starts_at) + 10 * 60000 || now - it.last < 2 * 60000) return;
-  it.tries++; it.last = now; bkPut(it);
+  if (it.tries >= 3 || now < Date.parse(it.starts_at) + 10 * 60000 || now - it.last < (TEST ? 10000 : 2 * 60000)) return;
+  it.tries++; it.last = now; bkPut(it); if (TEST) TEST_OK = true;
   try { const d = await rpc('nopass_checkin', { p_phone: it.phone, p_via: 'backup', p_session: it.session }); it.done = true; bkPut(it); phone = it.phone; showDone(d, it.session); }
   catch (e) { if (!e.down) { it.done = true; bkPut(it); } }
 }
