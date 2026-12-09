@@ -232,7 +232,14 @@ async function bkRecord(l, win) {
   }
   if (win) { try { win.location.href = it.youtube; } catch {} }
   bkDraw(it);
-  if (!it.sent) { it.sent = await bkSend({ phone: it.phone, session: it.session, at: it.at, ref: it.ref }); bkPut(it); }
+  if (!it.sent) { it.sent = await bkSend({ phone: it.phone, session: it.session, at: it.at, ref: it.ref }); it.sends = 1; bkPut(it); }
+  // Google can drop a few records when many arrive in the same second, and this page can't see that — so the same record
+  // (same ref) goes once more 15–45 s later. The script keeps only the first copy of each ref.
+  setTimeout(() => bkResend(it.ref), 15000 + Math.random() * 30000);
+}
+async function bkResend(ref) {
+  const it = bkQ().find(x => x.ref === ref); if (!it || it.done || (it.sends || 0) >= 4) return;
+  if (await bkSend({ phone: it.phone, session: it.session, at: it.at, ref: it.ref })) { it.sent = true; it.sends = (it.sends || 0) + 1; bkPut(it); }
 }
 function bkDraw(it) {
   BKCUR = it; $('dim').classList.remove('on');
@@ -255,7 +262,8 @@ async function bkRetry() {
   const now = Date.now(), it = bkQ().find(x => !x.done && now >= Date.parse(x.starts_at) - 60 * 60000 && now <= Date.parse(x.ends_at));
   if (!it) return;
   if (!BKCUR || BKCUR.ref !== it.ref) { phone = it.phone; bkDraw(it); }
-  if (!it.sent) { it.sent = await bkSend({ phone: it.phone, session: it.session, at: it.at, ref: it.ref }); bkPut(it); }
+  await bkResend(it.ref);   // coming back = one more copy to the Form (max 4 in all)
+  Object.assign(it, bkQ().find(x => x.ref === it.ref) || {});
   if (it.tries >= 3 || now < Date.parse(it.starts_at) + 10 * 60000 || now - it.last < 2 * 60000) return;
   it.tries++; it.last = now; bkPut(it);
   try { const d = await rpc('nopass_checkin', { p_phone: it.phone, p_via: 'backup', p_session: it.session }); it.done = true; bkPut(it); phone = it.phone; showDone(d, it.session); }
