@@ -74,6 +74,11 @@ const T = {
   x_close: ['关闭', 'Close'], x_later: ['稍后再答', 'Later'],
   why_thx: ['感恩，已记下 🙏', 'Thank you, noted 🙏'], why_forgot_tip: ['忘记密码：请 WhatsApp 护持团队帮您重设。', 'Forgot your password? WhatsApp the support team to reset it.'],
   e_phone: ['请输入手机号码。', 'Please enter your phone number.'], e_len: ['号码位数不对，请再看看。', 'That doesn’t look like a full number — please check.'],
+  bk_busy: ['网站比较忙，请稍等…', 'The portal is busy — please wait…'],
+  bk_hi: ['请先进入 YouTube 上课 🙏', 'Please join on YouTube first 🙏'], bk_hi_n: ['{n}，请先进入 YouTube 上课 🙏', '{n}, please join on YouTube first 🙏'],
+  bk_saved: ['📝 已记下', '📝 Noted'], bk_num: ['号码：{p}', 'Number: {p}'], bk_time: ['时间：{t}', 'Time: {t}'],
+  bk_wait: ['网站现在比较忙，点名还没进系统。今晚 {t} 后会自动帮您补上，<b>不用再做什么</b> 🙏', 'The portal is busy, so your check-in isn’t in yet. It will be added automatically after {t} tonight — <b>nothing else to do</b> 🙏'],
+  bk_redo: ['号码打错了？重新输入', 'Wrong number? Enter it again'], bk_pick: ['现在有 {n} 堂课，要进哪一堂？', '{n} classes are on now — which one?'],
 };
 const t = (k, v = {}) => (T[k] ? T[k][lang === 'en' ? 1 : 0] : k).replace(/\{(\w+)\}/g, (m, x) => v[x] ?? m);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -83,10 +88,21 @@ const sg = d => new Date(new Date(d).toLocaleString('en-US', { timeZone: TZ }));
 const timeOnly = d => { const x = sg(d), h = x.getHours(); return `${h % 12 || 12}:${String(x.getMinutes()).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`; };
 const dmy = d => { const x = sg(d); return `${String(x.getDate()).padStart(2, '0')}/${String(x.getMonth() + 1).padStart(2, '0')}/${x.getFullYear()} ` + (lang === 'en' ? ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][x.getDay()] : '星期' + '日一二三四五六'[x.getDay()]); };
 const cName = d => { const n = (lang === 'en' ? (d.course_en || d.course_zh) : (d.course_zh || d.course_en)) || '', sr = (lang === 'en' ? (d.series_en || d.series) : d.series) || ''; return sr && !n.startsWith(sr) ? `${sr} · ${n}` : n; };   // 掌中解脱 · 菩提心教授
-async function rpc(name, args) {
-  const r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, { method: 'POST', headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY }, body: JSON.stringify(args || {}) });
-  if (!r.ok) { let m = ''; try { m = (await r.json()).message || ''; } catch {} const e = new Error(m || ('HTTP ' + r.status)); e.status = r.status; throw e; }
-  return r.json();
+// e.down = the portal didn't answer (no network reply, 10 s without an answer, or a server error) — as opposed to a real answer like "not found"
+async function rpc(name, args, ms = 10000) {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), ms);
+  const down = () => { const e = new Error('down'); e.down = true; return e; };
+  let r, body;
+  try {
+    r = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${name}`, { method: 'POST', signal: ac.signal, headers: { 'Content-Type': 'application/json', apikey: SUPABASE_KEY, Authorization: 'Bearer ' + SUPABASE_KEY }, body: JSON.stringify(args || {}) });
+    if (r.ok) body = await r.json();
+  } catch { clearTimeout(tm); throw down(); }
+  clearTimeout(tm);
+  if (!r.ok) {
+    if (r.status >= 500 || r.status === 408 || r.status === 429) throw down();
+    let m = ''; try { m = (await r.json()).message || ''; } catch {} const e = new Error(m || ('HTTP ' + r.status)); e.status = r.status; throw e;
+  }
+  return body;
 }
 function nameOf(d) { return (lang === 'en' ? (d.name_en || d.name_zh) : (d.name_zh || d.name_en)) || ''; }
 function render() {
@@ -112,15 +128,16 @@ function normalise() {
 async function go() {
   const r = normalise(); $('msg').innerHTML = ''; if (r.err) { $('msg').innerHTML = `<div class="bad">${esc(r.err)}</div>`; return; }
   phone = r.phone; $('go').disabled = true;
+  const slow = setTimeout(() => { if ($('msg') && !$('msg').innerHTML) $('msg').innerHTML = `<div class="small" style="margin-top:12px">${t('bk_busy')}</div>`; }, 3000);
   try {
-    found = await rpc('nopass_state', { p_phone: phone });
+    try { found = await rpc('nopass_state', { p_phone: phone }); } finally { clearTimeout(slow); if ($('msg')) $('msg').innerHTML = ''; }
     const L = Array.isArray(found.lessons) ? found.lessons : [];
     if (!found.found) $('msg').innerHTML = `<div class="bad">${t('notfound')}</div>`;
     else if (!found.live || !L.length) $('msg').innerHTML = `<div class="warn" style="font-size:17px">${esc(t('nolive', { n: nameOf(found) }))}${found.next ? `<div style="margin-top:6px">${t('nextc', { c: esc(cName(found.next)), d: dmy(found.next.starts_at), t: timeOnly(found.next.starts_at), o: timeOnly(found.next.opens_at) })}</div>` : ''}</div>`;
     else if (L.length === 1 && !L[0].has_youtube) $('msg').innerHTML = `<div class="bad">${t('noyt')}</div>`;
     else confirmSheet(L);
-  } catch (e) { $('msg').innerHTML = `<div class="bad">${t('offline')}</div>`; }
-  $('go').disabled = false;
+  } catch (e) { if (e.down) { await bkOffline(null, null); return; } $('msg').innerHTML = `<div class="bad">${t('offline')}</div>`; }
+  if ($('go')) $('go').disabled = false;
 }
 // one lesson on → 是 / 不是 ; two or more at once → one big button per lesson (build 187)
 function confirmSheet(L) {
@@ -144,12 +161,107 @@ async function yes(sid) {
   try {
     const d = await rpc('nopass_checkin', { p_phone: phone, p_via: 'backup', p_session: sid });
     if (win) { try { win.location.href = d.youtube; } catch {} } else { try { window.open(d.youtube, '_blank', 'noopener'); } catch {} }
-    $('box').innerHTML = `<h1>${esc(t('hi', { n: nameOf(d) }))}</h1><div style="font-size:17px;color:var(--ink2)">${esc(t('nowc', { c: cName(d), t: timeOnly(d.starts_at) }))}</div><div class="ok">${esc(t('done', { t: timeOnly(d.checked_in_at) }))}</div>
-      <a class="yt" href="${esc(d.youtube)}" target="_blank" rel="noopener">${t('yt')}</a>
-      <div class="warn">${esc(t('warn', { p: PORTAL }))}</div><div id="extra"></div>`;
-    loadExtra(sid);   // build 263: optional — tonight's question + why the backup page; never in the way of YouTube
-  } catch (e) { try { win && win.close(); } catch {} $('msg').innerHTML = `<div class="bad">${t(/no youtube/.test(e.message) ? 'noyt' : /no class/.test(e.message) ? 'notlive' : 'offline')}</div>`; }
+    showDone(d, sid);
+  } catch (e) {
+    if (e.down) { await bkOffline(sid, win); return; }
+    try { win && win.close(); } catch {} $('msg').innerHTML = `<div class="bad">${t(/no youtube/.test(e.message) ? 'noyt' : /no class/.test(e.message) ? 'notlive' : 'offline')}</div>`; }
 }
+function showDone(d, sid) {
+  BKCUR = null;
+  $('box').innerHTML = `<h1>${esc(t('hi', { n: nameOf(d) }))}</h1><div style="font-size:17px;color:var(--ink2)">${esc(t('nowc', { c: cName(d), t: timeOnly(d.starts_at) }))}</div><div class="ok">${esc(t('done', { t: timeOnly(d.checked_in_at) }))}</div>
+    <a class="yt" href="${esc(d.youtube)}" target="_blank" rel="noopener">${t('yt')}</a>
+    <div class="warn">${esc(t('warn', { p: PORTAL }))}</div><div id="extra"></div>`;
+  loadExtra(sid);   // build 263: optional — tonight's question + why the backup page; never in the way of YouTube
+}
+
+// ── 网站忙时先记下 (with SQL 277 + the 备用页点名记录 Google Sheet) ──────────────────────────────────────────
+// Only when the portal doesn't answer: tonight's link comes from a Google Sheet tab (filled only on class nights, about
+// 7:00–10:30 PM), the record goes to a Google Form, and this phone keeps a copy. A script in Zoey's Google account turns
+// the records into 点名 from 50 minutes after class starts. Coming back to this page retries the portal (from 10 minutes
+// after class starts, at most 3 times, 2 minutes apart) — never a timer, so a jammed server isn't made busier.
+const BK = { csv: 'https://docs.google.com/spreadsheets/d/e/2PACX-1vSK1KNQDtnUoQUT3QYKFh2pJUwnaugtt6PltEcZpMo0bYoK3AyKXqEl9gQ6IJ-mrl42GZ0RWY6idW0r/pub?gid=401520858&single=true&output=csv',
+  form: 'https://docs.google.com/forms/d/e/1FAIpQLScoKmzuWk0p7k-AXaSJl3nuSXbZqEqa7PovX3gZr73SVAoMjA/formResponse',
+  f: { phone: 'entry.1125353425', session: 'entry.1789921504', at: 'entry.1804886351', ref: 'entry.1786740847', cancel: 'entry.2132160480' } };
+const BKQ = 'bwm_bk_q';
+let BKCUR = null;
+const bkQ = () => { try { return JSON.parse(localStorage.getItem(BKQ) || '[]'); } catch { return []; } };
+const bkSave = q => { try { localStorage.setItem(BKQ, JSON.stringify(q.filter(x => Date.now() - Date.parse(x.ends_at) < 864e5))); } catch {} };
+const bkPut = it => { const q = bkQ().filter(x => x.ref !== it.ref); q.push(it); bkSave(q); };
+function csvRows(s) {
+  const out = []; let row = [], f = '', q = false;
+  for (let i = 0; i < s.length; i++) { const c = s[i];
+    if (q) { if (c === '"') { if (s[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"') q = true; else if (c === ',') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && s[i + 1] === '\n') i++; row.push(f); out.push(row); row = []; f = ''; }
+    else f += c; }
+  if (f || row.length) { row.push(f); out.push(row); }
+  return out;
+}
+async function bkLessons() {
+  const ac = new AbortController(), tm = setTimeout(() => ac.abort(), 10000);
+  try {
+    const r = await fetch(BK.csv, { signal: ac.signal, cache: 'no-store' }); if (!r.ok) return [];
+    const [h, ...rows] = csvRows(await r.text()), now = Date.now();
+    return rows.map(x => Object.fromEntries(h.map((k, i) => [k.trim(), (x[i] || '').trim()])))
+      .filter(l => l.session && /^https?:\/\//.test(l.youtube) && now >= Date.parse(l.opens_at) && now <= Date.parse(l.ends_at));
+  } catch { return []; } finally { clearTimeout(tm); }
+}
+async function bkSend(o) {
+  if (!BK.form) return false;
+  const b = new URLSearchParams(); Object.keys(o).forEach(k => { if (BK.f[k] && o[k] != null) b.append(BK.f[k], String(o[k])); });
+  try { await fetch(BK.form, { method: 'POST', mode: 'no-cors', body: b }); return true; } catch { return false; }
+}
+const bkPretty = p => { const c = COUNTRIES.find(x => x[0] !== 'other' && p.startsWith('+' + x[0])), cc = c ? c[0] : p.slice(1, 3), n = p.slice(cc.length + 1);
+  return `+${cc} ${n.replace(/(\d{4})(?=\d)/g, '$1 ')}`; };
+async function bkOffline(sid, win) {
+  const L0 = BK.csv ? await bkLessons() : [], L = sid && L0.some(l => l.session === sid) ? L0.filter(l => l.session === sid) : L0;
+  if (!L.length) { try { win && win.close(); } catch {} if ($('msg')) $('msg').innerHTML = `<div class="bad">${t('offline')}</div>`; if ($('go')) $('go').disabled = false; return; }
+  if (L.length === 1) return bkRecord(L[0], win);
+  try { win && win.close(); } catch {}
+  $('sheet').innerHTML = `<b>${esc(t('bk_pick', { n: L.length }))}</b>${L.map((l, i) => `<button type="button" class="pick" data-i="${i}">📖 ${esc(cName(l))}<span>${esc(t('today', { a: timeOnly(l.starts_at), b: timeOnly(l.ends_at) }))}</span></button>`).join('')}`;
+  $('sheet').querySelectorAll('.pick').forEach(b => b.onclick = () => { $('dim').classList.remove('on'); bkRecord(L[+b.dataset.i], null); });
+  $('dim').classList.add('on');
+}
+async function bkRecord(l, win) {
+  let it = bkQ().find(x => !x.done && x.phone === phone && x.session === l.session);
+  if (!it) {
+    it = { ref: Math.random().toString(36).slice(2, 12), phone, session: l.session, at: new Date().toISOString(), starts_at: l.starts_at, ends_at: l.ends_at,
+           youtube: l.youtube, course_zh: l.course_zh, course_en: l.course_en, series: l.series, series_en: l.series_en,
+           name_zh: found?.found ? found.name_zh : '', name_en: found?.found ? found.name_en : '', sent: false, tries: 0, last: 0, done: false };
+    bkPut(it);
+  }
+  if (win) { try { win.location.href = it.youtube; } catch {} }
+  bkDraw(it);
+  if (!it.sent) { it.sent = await bkSend({ phone: it.phone, session: it.session, at: it.at, ref: it.ref }); bkPut(it); }
+}
+function bkDraw(it) {
+  BKCUR = it; $('dim').classList.remove('on');
+  const n = lang === 'en' ? (it.name_en || it.name_zh) : (it.name_zh || it.name_en);
+  const after = Math.max(Date.now(), Date.parse(it.starts_at) + 50 * 60000);
+  $('box').innerHTML = `<h1>${esc(n ? t('bk_hi_n', { n }) : t('bk_hi'))}</h1>
+    <div style="font-size:17px;color:var(--ink2)">${esc(t('nowc', { c: cName(it), t: timeOnly(it.starts_at) }))}</div>
+    <a class="yt" href="${esc(it.youtube)}" target="_blank" rel="noopener">${t('yt')}</a>
+    <div class="ok" style="text-align:left;font-weight:400;line-height:1.6"><b>${t('bk_saved')}</b><br>${esc(t('bk_num', { p: bkPretty(it.phone) }))}<br>${esc(t('bk_time', { t: timeOnly(it.at) }))}</div>
+    <div class="warn" style="line-height:1.6">${t('bk_wait', { t: timeOnly(after) })}</div>
+    <button type="button" class="notme" style="text-decoration:underline" onclick="bkRedo()">${t('bk_redo')}</button>`;
+}
+function bkRedo() {
+  const it = BKCUR; if (!it) return render();
+  bkSend({ phone: it.phone, session: it.session, at: new Date().toISOString(), ref: Math.random().toString(36).slice(2, 12), cancel: it.ref });
+  bkSave(bkQ().filter(x => x.ref !== it.ref)); BKCUR = null; render();
+}
+// on opening the page and on coming back to it: show the record again, and try the portal once more
+async function bkRetry() {
+  const now = Date.now(), it = bkQ().find(x => !x.done && now >= Date.parse(x.starts_at) - 60 * 60000 && now <= Date.parse(x.ends_at));
+  if (!it) return;
+  if (!BKCUR || BKCUR.ref !== it.ref) { phone = it.phone; bkDraw(it); }
+  if (!it.sent) { it.sent = await bkSend({ phone: it.phone, session: it.session, at: it.at, ref: it.ref }); bkPut(it); }
+  if (it.tries >= 3 || now < Date.parse(it.starts_at) + 10 * 60000 || now - it.last < 2 * 60000) return;
+  it.tries++; it.last = now; bkPut(it);
+  try { const d = await rpc('nopass_checkin', { p_phone: it.phone, p_via: 'backup', p_session: it.session }); it.done = true; bkPut(it); phone = it.phone; showDone(d, it.session); }
+  catch (e) { if (!e.down) { it.done = true; bkPut(it); } }
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') bkRetry(); });
 // ── build 263 (SQL 263): after check-in only. One small request; anything wrong → nothing shows ──
 let X = { sid: null, d: null, pick: {}, sent: {}, why: null, pop: false };
 async function loadExtra(sid) {
@@ -188,8 +300,9 @@ async function whySend(r) {
   X.why = r; drawExtra();
   try { await rpc('backup_why', { p_phone: phone, p_session: X.sid, p_reason: r }); } catch { X.why = null; drawExtra(); }
 }
-$('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem('bwm_lang', lang); render(); };
+$('lang').onclick = () => { lang = lang === 'zh' ? 'en' : 'zh'; localStorage.setItem('bwm_lang', lang); render(); if (BKCUR) bkDraw(BKCUR); };
 render();   // no course guess and no polling: the page asks who you are, then the server finds your own lesson
+bkRetry();  // someone coming back after the portal was busy sees their record (and the portal is tried again)
 </script>
 </body>
 </html>
